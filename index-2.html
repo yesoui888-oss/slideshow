@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>巡 - Slideshow</title>
+<style>
+  :root{
+    --ink:#0c0c0d;
+    --paper:#f4f1ea;
+    --ember:#c2542e;
+    --line:rgba(244,241,234,0.14);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{
+    margin:0; padding:0; height:100%; width:100%;
+    background:var(--ink); color:var(--paper);
+    font-family:-apple-system,"Hiragino Sans","Yu Gothic",sans-serif;
+    overflow:hidden;
+  }
+
+  /* ---------- 起動画面 ---------- */
+  #intro{
+    position:fixed; inset:0; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:28px;
+    padding:32px; text-align:center; z-index:30;
+    background:
+      radial-gradient(circle at 50% 20%, rgba(194,84,46,0.10), transparent 60%),
+      var(--ink);
+  }
+  .mark{
+    font-size:13px; letter-spacing:0.5em; color:var(--ember);
+    font-weight:600;
+  }
+  .title{
+    font-size:clamp(28px,7vw,40px);
+    font-weight:300; letter-spacing:0.04em; line-height:1.4;
+  }
+  .title b{font-weight:600; color:var(--ember);}
+  .sub{
+    font-size:14px; color:rgba(244,241,234,0.55); max-width:300px; line-height:1.7;
+  }
+  #fileInput{display:none;}
+  .pick-btn{
+    appearance:none; border:1px solid var(--ember); background:transparent;
+    color:var(--paper); padding:16px 40px; font-size:15px; letter-spacing:0.08em;
+    border-radius:2px; cursor:pointer; transition:background .25s, color .25s;
+    font-family:inherit;
+  }
+  .pick-btn:active{background:var(--ember); color:var(--ink);}
+  .count{font-size:12px; color:rgba(244,241,234,0.4); letter-spacing:0.06em;}
+
+  /* 進捗 */
+  #progressWrap{
+    width:220px; height:1px; background:var(--line); position:relative; display:none;
+  }
+  #progressWrap.show{display:block;}
+  #progressBar{
+    position:absolute; left:0; top:0; height:100%; width:0%;
+    background:var(--ember); transition:width .15s linear;
+  }
+  #progressLabel{font-size:11px; color:rgba(244,241,234,0.45); letter-spacing:0.08em;}
+
+  /* ---------- スライドショー ---------- */
+  #stage{
+    position:fixed; inset:0; display:none; background:#000;
+  }
+  #stage.show{display:block;}
+  .slide{
+    position:absolute; inset:0;
+    background-size:cover; background-position:center; background-repeat:no-repeat;
+    opacity:0; transition:opacity 0.35s ease;
+  }
+  .slide.active{opacity:1;}
+
+  #hud{
+    position:fixed; top:0; left:0; right:0; z-index:20;
+    display:flex; align-items:center; justify-content:space-between;
+    padding:max(16px,env(safe-area-inset-top)) 18px 16px;
+    background:linear-gradient(to bottom, rgba(0,0,0,0.55), transparent);
+    opacity:0; pointer-events:none; transition:opacity .3s;
+  }
+  #hud.visible{opacity:1; pointer-events:auto;}
+  #hud .label{font-size:11px; letter-spacing:0.08em; color:rgba(244,241,234,0.75);}
+  .hud-btn{
+    background:rgba(12,12,13,0.55); border:1px solid var(--line); color:var(--paper);
+    width:36px; height:36px; border-radius:50%; display:flex; align-items:center;
+    justify-content:center; font-size:16px; cursor:pointer;
+  }
+  .hud-controls{display:flex; gap:8px;}
+
+  #timebar{
+    position:fixed; left:0; right:0; bottom:0; height:2px; z-index:20;
+    background:var(--line);
+  }
+  #timebar i{
+    display:block; height:100%; width:0%; background:var(--ember);
+  }
+
+  #emptyHint{
+    position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
+    color:rgba(244,241,234,0.4); font-size:14px; z-index:5;
+  }
+</style>
+</head>
+<body>
+
+<!-- 起動画面 -->
+<div id="intro">
+  <div class="mark">PHOTO SLIDESHOW</div>
+  <div class="title">写真は、<br><b>一秒</b>ごとに巡る。</div>
+  <div class="sub">端末から写真を選ぶと、画面サイズに最適化してから再生します。元データは保存されず、容量を圧迫しません。</div>
+
+  <input type="file" id="fileInput" accept="image/*" multiple>
+  <button class="pick-btn" id="pickBtn">写真を選ぶ</button>
+  <div class="count" id="countLabel"></div>
+
+  <div id="progressWrap">
+    <div id="progressBar"></div>
+  </div>
+  <div id="progressLabel" style="display:none;"></div>
+</div>
+
+<!-- スライドショー本体 -->
+<div id="stage">
+  <div id="emptyHint"></div>
+  <div id="hud">
+    <div class="label" id="hudLabel">1 / 1</div>
+    <div class="hud-controls">
+      <div class="hud-btn" id="playPauseBtn">❚❚</div>
+      <div class="hud-btn" id="fullscreenBtn">⤢</div>
+      <div class="hud-btn" id="closeBtn">✕</div>
+    </div>
+  </div>
+  <div id="timebar"><i id="timebarFill"></i></div>
+</div>
+
+<script>
+(function(){
+  const intro = document.getElementById('intro');
+  const fileInput = document.getElementById('fileInput');
+  const pickBtn = document.getElementById('pickBtn');
+  const countLabel = document.getElementById('countLabel');
+  const progressWrap = document.getElementById('progressWrap');
+  const progressBar = document.getElementById('progressBar');
+  const progressLabel = document.getElementById('progressLabel');
+
+  const stage = document.getElementById('stage');
+  const hud = document.getElementById('hud');
+  const hudLabel = document.getElementById('hudLabel');
+  const playPauseBtn = document.getElementById('playPauseBtn');
+  const fullscreenBtn = document.getElementById('fullscreenBtn');
+  const closeBtn = document.getElementById('closeBtn');
+  const timebarFill = document.getElementById('timebarFill');
+
+  const INTERVAL_MS = 1000;
+
+  let slides = []; // {url}
+  let slideEls = [];
+  let currentIndex = 0;
+  let isPlaying = false;
+  let tickTimer = null;
+  let tickStart = 0;
+  let rafId = null;
+
+  pickBtn.addEventListener('click', () => fileInput.click());
+
+  fileInput.addEventListener('change', async (e) => {
+    // iOS では iCloud 写真の file.type が空文字になることがあるため、
+    // type が無くてもファイル名の拡張子で画像と判断する
+    const isImageLike = (f) =>
+      f.type.startsWith('image/') || /\.(jpe?g|png|heic|heif|webp|gif|bmp)$/i.test(f.name || '');
+    const files = Array.from(e.target.files || []).filter(isImageLike);
+
+    if (!files.length) {
+      progressLabel.style.display = 'block';
+      progressLabel.textContent = '対応する写真が見つかりませんでした';
+      return;
+    }
+    pickBtn.style.display = 'none';
+    countLabel.textContent = '';
+    progressWrap.classList.add('show');
+    progressLabel.style.display = 'block';
+    progressLabel.textContent = '読み込み中…';
+    progressBar.style.width = '30%';
+
+    // 画面解像度に合わせて縮小（画質維持・容量節約）
+    // 枚数が多いほどメモリ負荷が増えるため、上限を少し抑える
+    const dprCap = files.length > 60 ? 1.3 : files.length > 30 ? 1.6 : 2;
+    targetW = Math.round(window.innerWidth * Math.min(window.devicePixelRatio || 1, dprCap));
+    targetH = Math.round(window.innerHeight * Math.min(window.devicePixelRatio || 1, dprCap));
+
+    // 全件を事前変換しない：ファイルの参照だけ持ち、表示直前に変換する
+    // （事前に全部dataURL化すると、枚数が多い時にメモリを使い切ってSafariが落ちる）
+    slides = files.map(f => ({ file: f, url: null }));
+
+    try {
+      const firstUrl = await resizeToObjectURL(slides[0].file, targetW, targetH);
+      if (!firstUrl) throw new Error('decode failed');
+      slides[0].url = firstUrl;
+    } catch (err) {
+      progressLabel.textContent = '写真を読み込めませんでした（形式が非対応の可能性があります）';
+      pickBtn.style.display = 'inline-block';
+      pickBtn.textContent = 'もう一度選ぶ';
+      return;
+    }
+
+    startShow();
+  });
+
+  let targetW = 0, targetH = 0;
+
+  // 直近で変換した画像だけメモリに残し、それ以外は破棄する小さなキャッシュ
+  const URL_CACHE_RADIUS = 1; // 現在地の前後1枚だけ保持
+  async function ensureSlideURL(index) {
+    if (slides[index].url) return slides[index].url;
+    const url = await resizeToObjectURL(slides[index].file, targetW, targetH);
+    slides[index].url = url;
+    return url;
+  }
+  function pruneFarSlides(centerIndex) {
+    slides.forEach((s, i) => {
+      const dist = Math.min(
+        Math.abs(i - centerIndex),
+        slides.length - Math.abs(i - centerIndex)
+      );
+      if (dist > URL_CACHE_RADIUS) s.url = null;
+    });
+  }
+
+  // FileReader + dataURL 方式
+  // (blob: URLはアーティファクトのサンドボックス環境でブロックされることがあるため data: を使用)
+  function resizeToObjectURL(file, maxW, maxH) {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onerror = () => resolve(null);
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            let w = img.naturalWidth, h = img.naturalHeight;
+            if (!w || !h) { resolve(null); return; }
+            const scale = Math.min(1, maxW / w, maxH / h);
+            // 画面より小さい画像は拡大しない（画質劣化防止）
+            const targetScale = scale < 1 ? scale : 1;
+            const cw = Math.max(1, Math.round(w * targetScale));
+            const ch = Math.max(1, Math.round(h * targetScale));
+            const canvas = document.createElement('canvas');
+            canvas.width = cw; canvas.height = ch;
+            const ctx = canvas.getContext('2d');
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(img, 0, 0, cw, ch);
+            resolve(canvas.toDataURL('image/jpeg', 0.86));
+          } catch (err) {
+            resolve(null);
+          }
+        };
+        img.onerror = () => resolve(null);
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function startShow() {
+    intro.style.display = 'none';
+    stage.classList.add('show');
+
+    stage.querySelectorAll('.slide').forEach(n => n.remove());
+    // メモリ節約のため、全枚数分のdivを作らず2枚（現在用/フェード用）だけ使い回す
+    const slideA = document.createElement('div');
+    const slideB = document.createElement('div');
+    slideA.className = 'slide';
+    slideB.className = 'slide';
+    stage.insertBefore(slideA, document.getElementById('emptyHint'));
+    stage.insertBefore(slideB, document.getElementById('emptyHint'));
+    slideEls = [slideA, slideB];
+
+    currentIndex = 0;
+    slideEls[0].style.backgroundImage = `url(${slides[0].url})`;
+    slideEls[0].classList.add('active');
+    pruneFarSlides(0);
+
+    hudLabel.textContent = `1 / ${slides.length}`;
+    showHud(true);
+    play();
+  }
+
+  let goToToken = 0;
+  async function goTo(index) {
+    const nextIndex = (index + slides.length) % slides.length;
+    const myToken = ++goToToken;
+
+    const url = await ensureSlideURL(nextIndex);
+    if (myToken !== goToToken) return; // その間に他の移動が起きていたら破棄
+    if (!url) { currentIndex = nextIndex; return; } // 読み込み失敗時は表示を維持してスキップ
+
+    const showingEl = slideEls[0].classList.contains('active') ? slideEls[0] : slideEls[1];
+    const hiddenEl = showingEl === slideEls[0] ? slideEls[1] : slideEls[0];
+
+    hiddenEl.style.backgroundImage = `url(${url})`;
+    hiddenEl.classList.add('active');
+    showingEl.classList.remove('active');
+    // 直前に使った背景画像はDOM上の参照を解いてメモリを早めに解放しやすくする
+    setTimeout(() => { showingEl.style.backgroundImage = ''; }, 400);
+
+    currentIndex = nextIndex;
+    pruneFarSlides(currentIndex);
+    hudLabel.textContent = `${currentIndex + 1} / ${slides.length}`;
+  }
+
+  function play() {
+    if (isPlaying || slides.length < 2) {
+      if (slides.length < 2) playPauseBtn.style.opacity = '0.3';
+      return;
+    }
+    isPlaying = true;
+    playPauseBtn.textContent = '❚❚';
+    scheduleTick();
+  }
+
+  function pause() {
+    isPlaying = false;
+    playPauseBtn.textContent = '▶';
+    clearTimeout(tickTimer);
+    cancelAnimationFrame(rafId);
+  }
+
+  function scheduleTick() {
+    tickStart = performance.now();
+    animateBar();
+    tickTimer = setTimeout(() => {
+      goTo(currentIndex + 1);
+      if (isPlaying) scheduleTick();
+    }, INTERVAL_MS);
+  }
+
+  function animateBar() {
+    function frame() {
+      if (!isPlaying) return;
+      const elapsed = performance.now() - tickStart;
+      const pct = Math.min(100, (elapsed / INTERVAL_MS) * 100);
+      timebarFill.style.width = pct + '%';
+      if (pct < 100) rafId = requestAnimationFrame(frame);
+    }
+    rafId = requestAnimationFrame(frame);
+  }
+
+  playPauseBtn.addEventListener('click', () => isPlaying ? pause() : play());
+
+  fullscreenBtn.addEventListener('click', () => {
+    if (!document.fullscreenElement) {
+      stage.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.();
+    }
+  });
+
+  closeBtn.addEventListener('click', () => {
+    pause();
+    stage.classList.remove('show');
+    intro.style.display = 'flex';
+    pickBtn.style.display = 'inline-block';
+    progressWrap.classList.remove('show');
+    progressLabel.style.display = 'none';
+    progressBar.style.width = '0%';
+    countLabel.textContent = `前回: ${slides.length}枚`;
+    fileInput.value = '';
+  });
+
+  let hudTimer = null;
+  function showHud(persist) {
+    hud.classList.add('visible');
+    clearTimeout(hudTimer);
+    if (!persist) {
+      hudTimer = setTimeout(() => hud.classList.remove('visible'), 2200);
+    } else {
+      hudTimer = setTimeout(() => hud.classList.remove('visible'), 2200);
+    }
+  }
+  stage.addEventListener('click', (e) => {
+    if (e.target.closest('.hud-btn')) return;
+    showHud(false);
+  });
+
+  // スワイプで手動送り
+  let touchX = null;
+  stage.addEventListener('touchstart', (e) => { touchX = e.touches[0].clientX; }, {passive:true});
+  stage.addEventListener('touchend', (e) => {
+    if (touchX === null) return;
+    const dx = e.changedTouches[0].clientX - touchX;
+    if (Math.abs(dx) > 40) {
+      pause();
+      goTo(currentIndex + (dx < 0 ? 1 : -1));
+    }
+    touchX = null;
+  }, {passive:true});
+
+})();
+</script>
+</body>
+</html>
